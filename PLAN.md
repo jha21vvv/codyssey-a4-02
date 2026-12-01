@@ -94,7 +94,60 @@ codyssey-a4-02/
 
 ---
 
-## 4. 단계별 마일스톤 (9-Phase Workflow)
+## 4. 확장성 설계: 패턴 추가 · 사전 확장 · 버전 관리 · CI 회귀 파이프라인
+
+### 4.1 신규 정규표현식 패턴 추가 절차 (5-Step Guide)
+기존 5대 패턴 외에 새로운 엔티티(예: 사업자등록번호 `biz_no`, 주문번호 `order_id`, 우편번호 `zipcode`)를 추가할 때는 아래 표준 절차를 따릅니다.
+
+1. **패턴 및 주석 정의 (`src/info_extractor.py`)**: 클래스 상수로 `re.compile()` 패턴을 추가하고, 상단 블록 주석에 **의도·변형 3종 이상·경계 처리(Lookaround)**를 명시합니다.
+2. **추출·정규화 메서드 작성 (`extract_<type>()`)**: `occupied: list[tuple[int, int]] | None`을 인자로 받아 `_is_overlapping()` 검사 후 표준화된 `ExtractedEntity`를 반환하고 `used.append((start, end))`로 스팬을 점유합니다.
+3. **우선순위 스팬 마스킹 배치 (`extract_all()`)**: 다른 패턴을 포함할 가능성이 높은 긴/복합 패턴을 앞순위에 배치합니다. (기본 순서: `URL → Email → Date → Amount → Phone → [신규 패턴]`)
+4. **출력 모델 및 평가기 등록 (`src/models.py`, `src/evaluator.py`)**: `ExtractionResult.to_dict()`의 `grouped` 딕셔너리와 `InformationExtractionEvaluator.PATTERNS` 튜플에 신규 패턴명을 추가합니다.
+5. **회귀 테스트 및 벤치마크 확장 (`data/ie_test_dataset.json`, `tests/test_nlp_pipeline.py`)**: 변형 3종 이상 + 오탐 방어(Negative) 케이스를 추가하고 `pytest -v` 및 `python scripts/verify_requirements.py` 통과를 확인합니다.
+
+### 4.2 감성 사전 포맷(Schema) 및 확장 방법
+- **외부 기반 사전**: `data/SentiWord_info.json` (KNU 한국어 감성사전 원본 유지, 수정 금지)
+- **도메인 확장 사전**: `data/domain_lexicon.json` (JSON UTF-8, `SentimentLexicon`이 KNU 위에 덮어써 도메인 우선순위 보장)
+
+```json
+{
+  "metadata": {
+    "schema_version": "1.0.0",
+    "lexicon_version": "1.1.0",
+    "updated_at": "2026-12-01",
+    "base_lexicon_source": "KNU SentiLex",
+    "domain_word_count": 60
+  },
+  "domain_words": { "신조어_또는_도메인어": 2 },
+  "pre_negators": ["안", "못"],
+  "post_negators": ["않다", "없다"],
+  "intensifiers": { "매우": 1.5 },
+  "diminishers": { "조금": 0.6 },
+  "double_negation_patterns": [
+    { "pattern": "나쁘지\\s*않", "score": 0.8, "label": "이중부정 설명" }
+  ],
+  "contrast_conjunctions": ["하지만", "그러나"]
+}
+```
+- **확장 원칙**:
+  - 극성 점수 범위는 `-2 ~ +2`(강조어 배율 `1.1 ~ 2.0`, 약화어 `0.4 ~ 0.9`)로 일관성을 유지합니다.
+  - 신규 도메인(예: 금융/의료/법률) 적용 시 `domain_lexicon_<domain>.json` 파일을 별도로 두고 `SentimentLexicon(domain_path=...)`로 주입(DI)하여 핵심 코드 수정 없이 교체할 수 있습니다.
+
+### 4.3 규칙 및 사전 버전 관리 절차 (Semantic Versioning)
+- **버전 체계**: `MAJOR.MINOR.PATCH` (`data/domain_lexicon.json`의 `metadata.schema_version` / `lexicon_version` 및 Git Tag로 관리)
+  - `MAJOR`: 사전 JSON 스키마 구조 변경, 정규화 출력 포맷의 하위 호환성 깨짐(Breaking Change)
+  - `MINOR`: 신규 IE 패턴 추가, 도메인 감성어/이중부정 패턴 확장
+  - `PATCH`: 기존 정규식 오탐/누락 버그 수정, 개별 어휘 점수 미세 조정
+- **릴리스·병합 기준**: 모든 규칙/사전 변경은 PR 생성 시 **GitHub Actions CI 회귀 파이프라인**에서 `pytest -v`(단위 테스트 100% 통과)와 `scripts/verify_requirements.py`(IE F1 및 NSMC Ablation 향상 검증)가 모두 통과해야 병합합니다.
+
+### 4.4 CI 회귀 테스트 자동화 (`.github/workflows/ci.yml`)
+- **트리거**: `main`/`master` 브랜치 `push`, `pull_request`, 수동 실행(`workflow_dispatch`)
+- **실행 매트릭스**: Python `3.10`, `3.11` (`ubuntu-latest`)
+- **자동 검증 단계**: 의존성 설치 → `pytest -v` 회귀 테스트 → `python scripts/verify_requirements.py` 6대 요구사항 검증 → `--json` 출력 스키마 및 `all_passed == True` 단언(Assertion)
+
+---
+
+## 5. 단계별 마일스톤 (9-Phase Workflow)
 
 - **Step 1**: `PLAN.md` 작성 및 환경 검증
 - **Step 2**: 공개 데이터셋(KNU 감성사전, NSMC) 확보 + 도메인 사전/IE 테스트셋 생성 + `src/` 핵심 모듈 구현

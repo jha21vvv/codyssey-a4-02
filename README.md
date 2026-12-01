@@ -27,6 +27,8 @@
 
 ```text
 codyssey-a4-02/
+├── .github/workflows/
+│   └── ci.yml                       # GitHub Actions 자동 회귀 테스트 CI (Python 3.10/3.11)
 ├── data/
 │   ├── SentiWord_info.json          # KNU 한국어 감성사전 (14,854개)
 │   ├── domain_lexicon.json          # 도메인 특화 단어 60개 + 부정어/강조어/이중부정 규칙
@@ -45,6 +47,7 @@ codyssey-a4-02/
 │   ├── download_datasets.py         # 공개 데이터셋(KNU, NSMC) 다운로드
 │   ├── generate_diagrams_matplotlib.py  # Matplotlib 아키텍처/성능 차트 5종 생성
 │   ├── verify_requirements.py       # 평가자 원클릭 시각적 검증 러너
+│   ├── demo_sample.py               # 샘플 번호/문서 ID 기반 원문·엔티티·감성 실시간 시연기
 │   └── build_notebooklm_source.py   # NotebookLM용 순수 소스 텍스트 빌더
 ├── diagrams/                        # 고해상도 PNG 다이어그램 5종
 ├── study/                           # 주니어 학습서 (핵심 코드 8선 & 완전정복 가이드)
@@ -117,7 +120,40 @@ pytest -v
 
 ---
 
-## 5. ✅ 평가자 원클릭 시각적 검증 가이드 (Evaluator Verification Runner)
+## 5. 🔧 확장성 설계 (패턴 추가 · 사전 확장 · 버전 관리 · CI 회귀 자동화)
+
+### 5.1 신규 정규표현식 패턴 추가 가이드
+기존 5대 패턴 외에 새로운 엔티티(예: 사업자등록번호, 주문번호)를 추가할 때는 아래 5단계를 따릅니다.
+1. **`src/info_extractor.py`**: `re.compile()` 패턴 상수 추가 + 의도/변형 3종+/경계 조건 블록 주석 작성
+2. **추출 메서드 구현**: `extract_<type>(self, text, occupied=None)`에서 `_is_overlapping()`으로 스팬 충돌을 확인하고 정규화된 `ExtractedEntity` 반환 후 `used.append((start, end))` 등록
+3. **우선순위 배치**: `extract_all()`의 실행 순서(`URL → Email → Date → Amount → Phone → [신규]`) 중 포함 관계가 큰 패턴이 먼저 오도록 배치
+4. **모델·평가기 연동**: `src/models.py`(`ExtractionResult.to_dict`) 및 `src/evaluator.py`(`PATTERNS`)에 신규 타입명 등록
+5. **회귀 테스트 추가**: `data/ie_test_dataset.json`에 변형·오탐 케이스 추가 후 `pytest -v` 및 `python scripts/verify_requirements.py` 실행
+
+### 5.2 감성 사전 포맷(Schema) 및 도메인 확장 방법
+- **기반 사전**: `data/SentiWord_info.json` (KNU 원본 불변 유지)
+- **확장 사전**: `data/domain_lexicon.json` (`SentimentLexicon`이 KNU 위에 덮어써 도메인 우선 반영)
+  - `metadata`: `schema_version`, `lexicon_version`, `updated_at`, `base_lexicon_source`, `domain_word_count`
+  - `domain_words`: `{"단어": 점수(-2 ~ +2)}` 형식의 도메인 특화 어휘 딕셔너리
+  - `pre_negators` / `post_negators`: 전위·후위 부정어 리스트
+  - `intensifiers` / `diminishers`: 강조어(`1.1~2.0`)·약화어(`0.4~0.9`) 가중치 딕셔너리
+  - `double_negation_patterns`: `{"pattern": "정규식", "score": 실수, "label": "설명"}` 리스트
+  - `contrast_conjunctions`: 역접 접속사 리스트
+- **타 도메인 교체**: `SentimentLexicon(domain_path=Path("data/my_domain.json"))`처럼 의존성 주입(DI)으로 핵심 코드 수정 없이 도메인 사전을 교체할 수 있습니다.
+
+### 5.3 버전 관리 및 CI 회귀 파이프라인 (`.github/workflows/ci.yml`)
+- **버전 관리 정책 (SemVer `MAJOR.MINOR.PATCH`)**:
+  - `MAJOR`: 사전 스키마 또는 정규화 출력 포맷의 호환성 변경
+  - `MINOR`: 신규 IE 패턴 추가 또는 도메인 감성어·이중부정 규칙 확장
+  - `PATCH`: 정규식 오탐/누락 버그 수정 및 개별 점수 조정
+  - 사전 버전은 `data/domain_lexicon.json`의 `metadata.lexicon_version`과 Git 커밋/태그로 추적합니다.
+- **GitHub Actions CI 자동 회귀 검증**:
+  - `main`/`master` 대상 `push` 및 `pull_request` 발생 시 **Python 3.10 / 3.11 매트릭스**로 자동 실행됩니다.
+  - 실행 파이프라인: `pip install -r requirements.txt` → `pytest -v` (41개 단위 테스트) → `python scripts/verify_requirements.py` (6대 요구사항 검증) → `--json` 출력 스키마 및 `all_passed == True` 자동 검증
+
+---
+
+## 6. ✅ 평가자 원클릭 시각적 검증 가이드 (Evaluator Verification Runner)
 
 평가자께서는 아래 명령어 한 줄로 본 프로젝트의 **6대 핵심 요구사항 충족 여부, IE 60문장 패턴별 지표, NSMC 500건 규칙 전후 비교, 통합 고객 문의 파이프라인 실시간 결과**를 즉시 시각적으로 검증하실 수 있습니다.
 
@@ -165,3 +201,56 @@ python scripts/verify_requirements.py --json
   최종 판정: ALL REQUIREMENTS VERIFIED (100% PASS) | 총 소요 시간: 353.1 ms
 ==============================================================================
 ```
+
+---
+
+## 7. 🎬 샘플 번호 · 문서 ID 기반 실시간 시연 데모 (`scripts/demo_sample.py`)
+
+저장소 방문자나 평가자께서 **샘플 번호(1~5), NSMC 리뷰 번호(0~499), IE 테스트 ID(`IE-A02` 등), 또는 직접 입력 문장**을 넣어 **[1] 원문**, **[2] 엔티티 5종 추출 결과**, **[3] 감성 분류 및 토큰 근거**를 한눈에 구경해 볼 수 있는 시연 스크립트를 제공합니다.
+
+### 시연 실행 명령어
+```bash
+# 내장 고객 문의 시연 샘플 목록(1~5) 확인
+python scripts/demo_sample.py --list
+
+# 내장 샘플 번호로 즉시 시연 (1: 환불 불만 / 2: 만족 감사 / 3: B2B 1억 2천만원 / 4: 역접 후기 / 5: 해외 로밍)
+python scripts/demo_sample.py 1
+python scripts/demo_sample.py 3
+
+# NSMC 영화 리뷰 500건 중 원하는 번호(0~499) 또는 리뷰 ID로 시연
+python scripts/demo_sample.py --nsmc 0
+
+# IE 테스트 60문장 중 원하는 문서 ID로 시연
+python scripts/demo_sample.py --ie IE-A02
+
+# 원하는 문장을 직접 입력하여 즉시 시연
+python scripts/demo_sample.py --text "2024년 12월 1일 결제한 10,000원 상품이 정말 만족스럽습니다! test@naver.com"
+```
+
+### 실제 시연 출력 예시 (`python scripts/demo_sample.py 1`)
+```text
+============================================================================
+  [LIVE DEMO] 샘플 #1 — 고객 환불 불만 문의 (강조어 + 후위부정 + 이중부정 + 5대 엔티티)
+============================================================================
+  [1] 원문 (Original Text)
+      2024-05-20 주문한 50,000원 상품이 파손되어 매우 불만입니다. 배송 속도는 나쁘지 않았지만 품질이 좋지 않아요. 환불 안내는 buyer@test.kr 또는 010-7777-8888, www.shop.kr/refund 로 주세요.
+----------------------------------------------------------------------------
+  [2] 엔티티 5종 추출 결과 (Normalized Entities)
+      - 이메일   (email)  : ['buyer@test.kr']
+      - 전화번호 (phone)  : ['010-7777-8888']
+      - 날짜     (date)   : ['2024-05-20']
+      - 금액     (amount) : ['KRW 50000']
+      - 링크     (url)    : ['https://www.shop.kr/refund']
+----------------------------------------------------------------------------
+  [3] 감성 분류 결과 (Sentiment Analysis)
+      - 최종 판정 : 부정 (negative)
+      - 감성 점수 : 최종 -6.20점 (규칙 적용 전 원점수: -3.00점)
+      - 적용 규칙 : ['이중부정(나쁘지 않다 -> 약한 긍정)', '강조어(매우)', '후위부정(않아요)']
+      - 토큰 근거 :
+          * '나쁘지 않' -> 사전 '나쁘지 않' (기본 -1.0 -> 최종 +0.8) ← 이중부정(나쁘지 않다 -> 약한 긍정)
+          * '파손되어' -> 사전 '파손' (기본 -2.0 -> 최종 -2.0)
+          * '불만입니다' -> 사전 '불만' (기본 -2.0 -> 최종 -3.0) ← 강조어(매우)
+          * '좋지' -> 사전 '좋다' (기본 +2.0 -> 최종 -2.0) ← 후위부정(않아요)
+============================================================================
+```
+

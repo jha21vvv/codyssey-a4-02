@@ -1,6 +1,9 @@
 {
   "metadata": {
-    "description": "도메인 특화 감성 사전 (영화 리뷰 + 고객 문의/CS 도메인 50개) 및 부정어/강조어/이중부정 규칙 사전",
+    "schema_version": "1.0.0",
+    "lexicon_version": "1.1.0",
+    "updated_at": "2026-12-01",
+    "description": "도메인 특화 감성 사전 (영화 리뷰 + 고객 문의/CS 도메인 60개) 및 부정어/강조어/이중부정 규칙 사전",
     "base_lexicon_source": "KNU 한국어 감성사전 (군산대학교 소프트웨어융합공학과, https://github.com/park1200656/KnuSentiLex)",
     "domain_word_count": 60
   },
