@@ -1,0 +1,4 @@
+# Core NLP modules (src/) use Python 3.10+ standard library only (Zero-Dependency).
+# Below packages are used for diagram generation and automated testing.
+matplotlib>=3.7.0
+pytest>=7.4.0
